@@ -1,0 +1,640 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>POS - Desechables y Más</title>
+    <!-- Framework UI -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Iconos -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- Generador PDF -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.28/jspdf.plugin.autotable.min.js"></script>
+    
+    <style>
+        .hidden { display: none; }
+        body { background-color: #f8fafc; font-family: 'Inter', system-ui, sans-serif; }
+        
+        @media (min-width: 1024px) {
+            body { height: 100vh; overflow: hidden; }
+            .pos-grid {
+                display: grid;
+                grid-template-columns: 1fr 400px;
+                height: 100vh;
+            }
+            .scroll-area { overflow-y: auto; }
+            .sidebar { border-left: 1px solid #e2e8f0; height: 100vh; display: flex; flex-direction: column; }
+        }
+
+        @media (max-width: 1023px) {
+            .pos-grid { display: flex; flex-direction: column; min-height: 100vh; }
+            .sidebar { border-top: 1px solid #e2e8f0; padding-bottom: 2rem; }
+            body { overflow-y: auto; }
+        }
+
+        .item-row:hover { background-color: #f1f5f9; }
+        .glass-card { background: white; border-radius: 1rem; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05); }
+        .btn-bounce:active { transform: scale(0.98); }
+        input::-webkit-outer-spin-button, input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+        
+        .table-container { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+        table { min-width: 600px; }
+
+        .search-results {
+            max-height: 200px;
+            overflow-y: auto;
+            border: 1px solid #e2e8f0;
+            border-radius: 0.75rem;
+            margin-top: 0.5rem;
+            background: white;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
+            position: absolute;
+            width: 100%;
+            z-index: 50;
+        }
+        .search-item {
+            padding: 0.75rem 1rem;
+            cursor: pointer;
+            font-size: 0.875rem;
+            font-weight: 500;
+        }
+        .search-item:hover { background-color: #eff6ff; color: #2563eb; }
+    </style>
+</head>
+<body class="text-slate-800">
+
+    <div class="pos-grid">
+        
+        <!-- COLUMNA IZQUIERDA -->
+        <main class="p-4 lg:p-6 flex flex-col scroll-area">
+            <header class="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-6 gap-4">
+                <div>
+                    <h1 class="text-2xl font-black text-blue-600 tracking-tight">Desechables y Más</h1>
+                    <div id="syncStatus" class="flex items-center gap-2">
+                        <span class="relative flex h-2 w-2"><span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-green-400 opacity-75"></span><span class="relative inline-flex rounded-full h-2 w-2 bg-green-500"></span></span>
+                        <span id="statusText" class="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Cargando catálogo...</span>
+                    </div>
+                </div>
+            </header>
+
+            <!-- Datos del Cliente -->
+            <div class="mb-6">
+                <section class="glass-card p-4 sm:p-5 border-l-4 border-blue-600">
+                    <h2 class="text-[11px] font-bold text-slate-400 uppercase mb-4 flex items-center gap-2"><i data-lucide="user" class="w-4 h-4"></i> Información del Cliente</h2>
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <input type="text" id="clientName" placeholder="Nombre del Cliente" class="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-sm font-semibold">
+                        <input type="tel" id="clientPhone" placeholder="WhatsApp" class="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-sm font-semibold">
+                        <select id="paymentMethodSelect" onchange="setPaymentMethod(this.value)" class="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-sm font-semibold">
+                            <option value="Contado">Pago: Contado</option>
+                            <option value="Transferencia">Pago: Transferencia</option>
+                            <option value="Tarjeta">Pago: Tarjeta</option>
+                            <option value="Crédito">Pago: Crédito</option>
+                            <option value="Cotización">Modo: Cotización</option>
+                        </select>
+                        
+                        <!-- Dirección: Siempre visible -->
+                        <div class="md:col-span-3">
+                            <textarea id="clientAddress" placeholder="Dirección de entrega..." rows="1" class="w-full px-4 py-2.5 bg-blue-50 border border-blue-100 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-sm font-semibold resize-none"></textarea>
+                        </div>
+
+                        <!-- Vendedor y Observaciones: Solo modo Cotización -->
+                        <div id="extraFields" class="hidden md:col-span-3 grid grid-cols-1 md:grid-cols-3 gap-4">
+                            <input type="text" id="vendedorName" placeholder="Nombre del Vendedor" class="w-full px-4 py-2.5 bg-blue-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-sm font-semibold">
+                            <div class="md:col-span-2">
+                                <textarea id="saleObservations" placeholder="Observaciones..." rows="1" class="w-full px-4 py-2.5 bg-blue-50 border border-blue-100 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-sm font-semibold resize-none"></textarea>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+                
+                <div class="mt-4 flex flex-col sm:flex-row justify-end gap-3">
+                    <button onclick="clearScreen()" class="px-6 py-3 bg-red-100 text-red-600 rounded-xl font-bold text-sm flex items-center justify-center gap-2 hover:bg-red-200 transition-all btn-bounce">
+                        <i data-lucide="trash-2" class="w-5 h-5"></i> NUEVA VENTA
+                    </button>
+                    <button onclick="openProductModal()" class="px-6 py-3 bg-blue-600 text-white rounded-xl font-bold text-sm flex items-center justify-center gap-2 hover:bg-blue-700 transition-all btn-bounce shadow-md">
+                        <i data-lucide="plus" class="w-5 h-5"></i> AGREGAR PRODUCTO
+                    </button>
+                </div>
+            </div>
+
+            <!-- Carrito -->
+            <section class="glass-card flex-1 flex flex-col overflow-hidden mb-6 lg:mb-0">
+                <div class="p-4 border-b border-slate-100 bg-slate-50/50">
+                    <h2 class="text-[11px] font-bold text-slate-400 uppercase flex items-center gap-2"><i data-lucide="shopping-cart" class="w-4 h-4"></i> Detalle de Venta</h2>
+                </div>
+                <div class="table-container flex-1">
+                    <table class="w-full text-left border-collapse">
+                        <thead class="sticky top-0 bg-white shadow-sm z-10">
+                            <tr class="text-[10px] font-bold text-slate-400 uppercase border-b border-slate-100">
+                                <th class="px-4 py-3 w-32 text-center">Tipo</th>
+                                <th class="px-4 py-3">Producto</th>
+                                <th class="px-4 py-3 w-24 text-center">Cant.</th>
+                                <th class="px-4 py-3 w-32 text-center">Precio</th>
+                                <th class="px-4 py-3 w-32 text-right">Subtotal</th>
+                                <th class="px-4 py-3 w-16"></th>
+                            </tr>
+                        </thead>
+                        <tbody id="itemsList"></tbody>
+                    </table>
+                </div>
+            </section>
+        </main>
+
+        <!-- COLUMNA DERECHA -->
+        <aside class="sidebar bg-white p-6 shadow-2xl z-20">
+            <div class="flex-1 space-y-6">
+                <div class="p-6 bg-slate-900 rounded-3xl text-white relative overflow-hidden">
+                    <p class="text-[10px] font-bold uppercase tracking-widest opacity-60 mb-1">Total a Pagar</p>
+                    <p id="grandTotal" class="text-4xl sm:text-5xl font-black">C$ 0.00</p>
+                </div>
+
+                <div id="cashControl" class="space-y-4">
+                    <label class="text-[11px] font-bold text-slate-400 uppercase block ml-1">Efectivo Recibido</label>
+                    <div class="relative">
+                        <span class="absolute left-4 top-1/2 -translate-y-1/2 font-bold text-slate-400">C$</span>
+                        <input type="number" id="cashReceived" oninput="calculateChange()" placeholder="0.00" class="w-full pl-12 pr-4 py-4 bg-slate-100 border-2 border-transparent focus:border-green-500 rounded-2xl outline-none text-2xl font-black text-green-700 transition-all">
+                    </div>
+                    <div class="p-4 bg-green-50 rounded-2xl border border-green-100 flex justify-between items-center">
+                        <span class="text-xs font-bold text-green-800 uppercase">Cambio:</span>
+                        <span id="changeDisplay" class="text-2xl font-black text-green-700">C$ 0.00</span>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 gap-3 pt-4">
+                    <button onclick="generatePDF()" class="w-full py-4 bg-slate-800 text-white rounded-2xl font-bold flex items-center justify-center gap-3 hover:bg-slate-700 btn-bounce shadow-lg">
+                        <i data-lucide="printer" class="w-5 h-5"></i> IMPRIMIR TICKET
+                    </button>
+                    <button id="btnSaveCloud" onclick="saveToCloud()" class="w-full py-4 bg-blue-600 text-white rounded-2xl font-bold flex items-center justify-center gap-3 hover:bg-blue-700 btn-bounce shadow-lg">
+                        <i data-lucide="cloud-upload" class="w-5 h-5"></i> GUARDAR VENTA
+                    </button>
+                    <button onclick="generateCotizacionPDF()" class="w-full py-4 bg-amber-500 text-white rounded-2xl font-bold flex items-center justify-center gap-3 hover:bg-amber-600 btn-bounce shadow-lg">
+                        <i data-lucide="file-text" class="w-5 h-5"></i> GENERAR COTIZACIÓN
+                    </button>
+                </div>
+            </div>
+        </aside>
+    </div>
+
+    <!-- MODAL PRODUCTO -->
+    <div id="productModal" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-[300] p-4">
+        <div class="bg-white p-6 rounded-[2rem] w-full max-w-md shadow-2xl relative">
+            <h3 class="text-lg font-black text-slate-800 mb-5 flex items-center gap-2">
+                <i data-lucide="package-search" class="text-blue-600 w-5 h-5"></i> Selección de Producto
+            </h3>
+            <div class="space-y-4">
+                <div class="relative">
+                    <label class="text-[10px] font-bold text-slate-400 uppercase ml-1">Buscar Producto</label>
+                    <div class="relative">
+                        <i data-lucide="search" class="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400"></i>
+                        <input type="text" id="modalSearchInput" oninput="filterProducts()" placeholder="Nombre del producto..." class="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-semibold outline-none focus:ring-2 focus:ring-blue-500 text-sm">
+                    </div>
+                    <div id="searchResults" class="search-results hidden"></div>
+                    <input type="hidden" id="selectedProductIndex" value="">
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="text-[10px] font-bold text-slate-400 uppercase ml-1">Tipo Precio</label>
+                        <select id="modalPriceType" onchange="updateModalPrice()" class="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-semibold outline-none text-sm">
+                            <option value="p1">Detalle</option>
+                            <option value="p2">Mayoreo</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="text-[10px] font-bold text-slate-400 uppercase ml-1">Cantidad</label>
+                        <input type="number" id="modalQty" value="1" min="1" class="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold text-blue-600 outline-none text-sm">
+                    </div>
+                </div>
+                <div>
+                    <label class="text-[10px] font-bold text-slate-400 uppercase ml-1">Precio Unitario (C$)</label>
+                    <input type="number" id="modalUnitPrice" step="0.01" class="w-full px-4 py-3 bg-slate-100 border border-slate-200 rounded-xl font-black text-slate-700 outline-none">
+                </div>
+            </div>
+            <div class="flex gap-2 mt-6">
+                <button onclick="closeProductModal()" class="flex-1 py-3 text-slate-500 font-bold text-xs uppercase hover:bg-slate-50 rounded-xl transition-colors">Cerrar</button>
+                <button onclick="confirmAddProduct()" class="flex-[2] py-3 bg-blue-600 text-white rounded-xl font-bold text-xs uppercase btn-bounce shadow-lg">Agregar Item</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Notificación -->
+    <div id="modal" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-[400] p-4">
+        <div class="bg-white p-6 rounded-[2rem] w-full max-w-xs text-center shadow-2xl">
+            <div id="modalIcon" class="mb-4 flex justify-center"></div>
+            <h3 id="modalTitle" class="text-lg font-black text-slate-800 mb-2"></h3>
+            <p id="modalMsg" class="text-slate-500 text-xs font-medium"></p>
+            <button onclick="closeModal()" class="mt-6 w-full py-3 bg-blue-600 text-white rounded-xl font-bold btn-bounce">ACEPTAR</button>
+        </div>
+    </div>
+
+    <script>
+        const CATALOG_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQJm-xXfnCCV0MYgeOZfyiEApqN-7YNS3z9pXvijKU87kwPGR1zt9ZveTMKusM9nm8gL6v-gf5068f0/pub?output=csv';
+        const WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbwW-xZGStvG7F1uI4Whp0rYGpE4RLh1ZbmH-tSExejRsIR35RNgF15NHif912o-XaQjIQ/exec';
+
+        let CATALOGO = [];
+        let itemsCount = 0;
+        let paymentMethod = 'Contado';
+        let currentTotal = 0;
+
+        window.onload = async () => {
+            lucide.createIcons();
+            await fetchProducts();
+        };
+
+        function parseCSVPrice(value) {
+            if (!value) return 0;
+            let str = value.toString().replace(/[C\$"\s]/g, '').trim();
+            if (str.includes(',') && str.includes('.')) str = str.replace(/,/g, '');
+            else if (str.includes(',') && !str.includes('.')) str = str.replace(',', '.');
+            return parseFloat(str) || 0;
+        }
+
+        async function fetchProducts() {
+            try {
+                const response = await fetch(CATALOG_URL);
+                const data = await response.text();
+                const rows = data.split(/\r?\n/).filter(row => row.trim() !== "");
+                const tempCat = [];
+                for (let i = 1; i < rows.length; i++) {
+                    let cols = rows[i].includes('"') ? rows[i].split(/,(?=(?:(?:[^"]*"){2})*[^"]*$)/) : rows[i].split(',');
+                    if (cols.length >= 2) {
+                        tempCat.push({
+                            nombre: cols[0].replace(/"/g, '').trim(),
+                            p1: parseCSVPrice(cols[1]),
+                            p2: parseCSVPrice(cols[2] || cols[1])
+                        });
+                    }
+                }
+                CATALOGO = tempCat.filter(p => p.nombre !== "").sort((a,b) => a.nombre.localeCompare(b.nombre));
+                document.getElementById('statusText').innerText = `Catálogo listo: ${CATALOGO.length} productos`;
+            } catch (error) { 
+                document.getElementById('statusText').innerText = "Error de red";
+            }
+        }
+
+        function filterProducts() {
+            const query = document.getElementById('modalSearchInput').value.toLowerCase();
+            const resultsDiv = document.getElementById('searchResults');
+            if (query.length < 1) { resultsDiv.innerHTML = ""; resultsDiv.classList.add('hidden'); return; }
+            const filtered = CATALOGO
+                .map((p, i) => ({...p, originalIndex: i}))
+                .filter(p => p.nombre.toLowerCase().includes(query))
+                .slice(0, 10);
+            if (filtered.length > 0) {
+                resultsDiv.innerHTML = filtered.map(p => `
+                    <div class="search-item border-b border-slate-50 last:border-0" onclick="selectProductFromSearch(${p.originalIndex})">
+                        <div class="flex justify-between items-center">
+                            <span class="truncate pr-2">${p.nombre}</span>
+                            <span class="text-blue-600 font-bold shrink-0">C$ ${p.p1.toFixed(2)}</span>
+                        </div>
+                    </div>
+                `).join('');
+                resultsDiv.classList.remove('hidden');
+            } else {
+                resultsDiv.innerHTML = `<div class="p-4 text-[10px] text-slate-400 text-center font-bold uppercase">No encontrado</div>`;
+                resultsDiv.classList.remove('hidden');
+            }
+        }
+
+        function selectProductFromSearch(index) {
+            const prod = CATALOGO[index];
+            const type = document.getElementById('modalPriceType').value;
+            document.getElementById('selectedProductIndex').value = index;
+            document.getElementById('modalSearchInput').value = prod.nombre;
+            document.getElementById('modalUnitPrice').value = type === 'p1' ? prod.p1 : prod.p2;
+            document.getElementById('searchResults').classList.add('hidden');
+        }
+
+        function updateModalPrice() {
+            const index = document.getElementById('selectedProductIndex').value;
+            const type = document.getElementById('modalPriceType').value;
+            if (index !== "") {
+                const prod = CATALOGO[index];
+                document.getElementById('modalUnitPrice').value = (type === 'p1' ? prod.p1 : prod.p2).toFixed(2);
+            }
+        }
+
+        function openProductModal() {
+            document.getElementById('productModal').classList.remove('hidden');
+            document.getElementById('modalSearchInput').value = "";
+            document.getElementById('selectedProductIndex').value = "";
+            document.getElementById('modalQty').value = "1";
+            document.getElementById('modalPriceType').value = "p1";
+            document.getElementById('modalUnitPrice').value = "";
+            document.getElementById('searchResults').classList.add('hidden');
+            setTimeout(() => document.getElementById('modalSearchInput').focus(), 150);
+        }
+
+        function closeProductModal() { document.getElementById('productModal').classList.add('hidden'); }
+
+        function confirmAddProduct() {
+            const index = document.getElementById('selectedProductIndex').value;
+            const qty = parseFloat(document.getElementById('modalQty').value) || 0;
+            const price = parseFloat(document.getElementById('modalUnitPrice').value) || 0;
+            const type = document.getElementById('modalPriceType').value;
+            if (index === "" || qty <= 0) return;
+            addItemToList(index, qty, price, type);
+            closeProductModal();
+            calculate();
+        }
+
+        function addItemToList(index, qty, price, type) {
+            itemsCount++;
+            const id = `item-${itemsCount}`;
+            const prod = CATALOGO[index];
+            const subtotal = qty * price;
+            const rowHtml = `
+                <tr id="${id}" class="item-row border-b border-slate-50 transition-colors">
+                    <td class="px-4 py-3 text-center">
+                        <select onchange="changeRowPriceType('${id}', this.value)" class="rowPriceType text-[9px] font-black uppercase px-1.5 py-1 bg-slate-100 rounded border-none outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer">
+                            <option value="p1" ${type === 'p1' ? 'selected' : ''}>Detalle</option>
+                            <option value="p2" ${type === 'p2' ? 'selected' : ''}>Mayor</option>
+                        </select>
+                    </td>
+                    <td class="px-4 py-3"><span class="font-semibold text-sm">${prod.nombre}</span><input type="hidden" class="productIndex" value="${index}"></td>
+                    <td class="px-4 py-3"><input type="number" value="${qty}" min="1" oninput="calculate()" class="qty w-full p-1.5 text-center font-bold text-blue-600 bg-slate-50 rounded-lg text-sm outline-none"></td>
+                    <td class="px-4 py-3"><input type="number" step="0.01" value="${price.toFixed(2)}" oninput="calculate()" class="manualPrice w-full p-1.5 text-center font-bold bg-slate-50 rounded-lg text-sm outline-none"></td>
+                    <td class="px-4 py-3 text-right"><span class="subtotal font-black text-slate-700 text-sm">C$ ${subtotal.toFixed(2)}</span></td>
+                    <td class="px-4 py-3 text-center"><button onclick="removeItem('${id}')" class="text-slate-300 hover:text-red-500 transition-colors"><i data-lucide="trash-2" class="w-4 h-4"></i></button></td>
+                </tr>`;
+            document.getElementById('itemsList').insertAdjacentHTML('beforeend', rowHtml);
+            lucide.createIcons();
+        }
+
+        function changeRowPriceType(rowId, type) {
+            const row = document.getElementById(rowId);
+            const index = row.querySelector('.productIndex').value;
+            const prod = CATALOGO[index];
+            const priceInput = row.querySelector('.manualPrice');
+            priceInput.value = (type === 'p1' ? prod.p1 : prod.p2).toFixed(2);
+            calculate();
+        }
+
+        function removeItem(id) { document.getElementById(id).remove(); calculate(); }
+
+        function calculate() {
+            let total = 0;
+            document.querySelectorAll('#itemsList tr').forEach(item => {
+                const qty = parseFloat(item.querySelector('.qty').value) || 0;
+                const price = parseFloat(item.querySelector('.manualPrice').value) || 0;
+                const sub = qty * price;
+                item.querySelector('.subtotal').innerText = `C$ ${sub.toFixed(2)}`;
+                total += sub;
+            });
+            currentTotal = total;
+            document.getElementById('grandTotal').innerText = `C$ ${total.toFixed(2)}`;
+            calculateChange();
+        }
+
+        function setPaymentMethod(method) {
+            paymentMethod = method;
+            document.getElementById('cashControl').classList.toggle('hidden', method !== 'Contado');
+            
+            const isCotizacion = (method === 'Cotización');
+            document.getElementById('extraFields').classList.toggle('hidden', !isCotizacion);
+            
+            if (method !== 'Contado') {
+                document.getElementById('cashReceived').value = "";
+            }
+            calculateChange();
+        }
+
+        function calculateChange() {
+            const received = parseFloat(document.getElementById('cashReceived').value) || 0;
+            const change = received - currentTotal;
+            document.getElementById('changeDisplay').innerText = `C$ ${Math.max(0, change).toFixed(2)}`;
+        }
+
+        function clearScreen() {
+            document.getElementById('clientName').value = "";
+            document.getElementById('clientPhone').value = "";
+            document.getElementById('clientAddress').value = "";
+            document.getElementById('vendedorName').value = "";
+            document.getElementById('saleObservations').value = "";
+            document.getElementById('cashReceived').value = "";
+            document.getElementById('itemsList').innerHTML = "";
+            document.getElementById('paymentMethodSelect').value = "Contado";
+            setPaymentMethod("Contado");
+            calculate();
+        }
+
+        async function saveToCloud() {
+            const rows = document.querySelectorAll('#itemsList tr');
+            if (rows.length === 0) return showModal("Atención", "No hay productos.", "alert-circle", "text-amber-500");
+            const btn = document.getElementById('btnSaveCloud');
+            btn.disabled = true; btn.innerHTML = `<i data-lucide="refresh-cw" class="w-5 h-5 animate-spin"></i> GUARDANDO...`; lucide.createIcons();
+            
+            const items = [];
+            rows.forEach(item => {
+                const index = item.querySelector('.productIndex').value;
+                items.push({
+                    desc: CATALOGO[index].nombre,
+                    qty: item.querySelector('.qty').value,
+                    unit: item.querySelector('.manualPrice').value,
+                    sub: item.querySelector('.subtotal').innerText.replace('C$ ', '')
+                });
+            });
+
+            const d = new Date();
+            const dia = String(d.getDate()).padStart(2, '0');
+            const mes = String(d.getMonth() + 1).padStart(2, '0');
+            const anio = d.getFullYear();
+            const fechaSoloTexto = `'${dia}-${mes}-${anio}`;
+
+            const payload = {
+                fecha: fechaSoloTexto, 
+                name: document.getElementById('clientName').value || 'CONSUMIDOR FINAL',
+                phone: document.getElementById('clientPhone').value || '-',
+                address: document.getElementById('clientAddress').value.trim() || 'S/D',
+                total: `C$ ${currentTotal.toFixed(2)}`,
+                items: items,
+                pago: paymentMethod,
+                vendedor: document.getElementById('vendedorName').value || '-',
+                observaciones: document.getElementById('saleObservations').value || ''
+            };
+
+            try {
+                await fetch(WEB_APP_URL, { method: 'POST', mode: 'no-cors', body: JSON.stringify(payload) });
+                showModal("Éxito", "Venta registrada.", "check-circle", "text-green-500");
+                clearScreen();
+            } catch (e) { 
+                showModal("Error", "Error al guardar.", "cloud-off", "text-red-500"); 
+            } finally { 
+                btn.disabled = false; btn.innerHTML = `<i data-lucide="cloud-upload" class="w-5 h-5"></i> GUARDAR VENTA`; lucide.createIcons(); 
+            }
+        }
+
+        function generatePDF() {
+            const { jsPDF } = window.jspdf;
+            const rows = document.querySelectorAll('#itemsList tr');
+            if (rows.length === 0) return;
+
+            const marginLeft = 8;
+            const maxWidth = 64; 
+            let estimatedHeight = 100; 
+            const itemsData = [];
+            
+            rows.forEach(item => {
+                const index = item.querySelector('.productIndex').value;
+                const desc = CATALOGO[index].nombre;
+                const qty = item.querySelector('.qty').value;
+                const price = parseFloat(item.querySelector('.manualPrice').value).toFixed(2);
+                const sub = item.querySelector('.subtotal').innerText;
+                
+                const tempDoc = new jsPDF({ unit: 'mm', format: [80, 200] });
+                tempDoc.setFontSize(7.5);
+                const splitDesc = tempDoc.splitTextToSize(desc, maxWidth);
+                estimatedHeight += (splitDesc.length * 4.5) + 6; 
+                itemsData.push({ qty, price, desc, sub, splitDesc });
+            });
+
+            const finalDocHeight = Math.max(160, estimatedHeight);
+            const doc = new jsPDF({ unit: 'mm', format: [80, finalDocHeight] });
+            const now = new Date();
+            const centerX = 40;
+            const rightEdge = 80 - marginLeft;
+
+            doc.setFontSize(14); doc.setFont("helvetica", "bold");
+            doc.text("Desechables y Más", centerX, 10, {align:"center"});
+            doc.setFontSize(7.5); doc.setFont("helvetica", "normal");
+            doc.text("Zona 4 Farmacia Samaria 40 vrs al oeste", centerX, 14, {align:"center"});
+            doc.text("Ciudad Sandino, Managua", centerX, 17, {align:"center"});
+            doc.setFont("helvetica", "bold");
+            doc.text("Tel: 7511-1970", centerX, 20, {align:"center"});
+            doc.setFontSize(12);
+            doc.text("RECIBO", centerX, 26, {align:"center"});
+            doc.setFontSize(7.5); doc.setFont("helvetica", "normal");
+            doc.text(`FECHA: ${now.toLocaleString()}`, marginLeft, 32);
+            doc.text(`CLIENTE: ${(document.getElementById('clientName').value || 'CONSUMIDOR FINAL').toUpperCase()}`, marginLeft, 36);
+            doc.text(`PAGO: ${paymentMethod.toUpperCase()}`, marginLeft, 40);
+            doc.line(marginLeft, 43, rightEdge, 43);
+            doc.setFont("helvetica", "bold");
+            doc.text("Cant.", marginLeft, 47);
+            doc.text("Descripción", marginLeft + 8, 47);
+            doc.text("Total", rightEdge, 47, {align: "right"});
+            doc.line(marginLeft, 48.5, rightEdge, 48.5);
+
+            let y = 53;
+            itemsData.forEach(item => {
+                doc.setFont("helvetica", "normal");
+                doc.text(item.qty, marginLeft, y);
+                doc.text(item.splitDesc, marginLeft + 8, y);
+                const descHeight = (item.splitDesc.length * 4);
+                const detailLine = `(x C$ ${item.price})`;
+                doc.text(detailLine, marginLeft + 8, y + descHeight);
+                doc.text(item.sub, rightEdge, y + descHeight / 2, {align: "right"});
+                y += descHeight + 6; 
+            });
+
+            doc.line(marginLeft, y - 2, rightEdge, y - 2);
+            y += 7;
+            doc.setFontSize(10.5); doc.setFont("helvetica", "normal");
+            doc.text(`TOTAL:  C$ ${currentTotal.toFixed(2)}`, marginLeft, y);
+
+            if (paymentMethod === 'Contado') {
+                const received = parseFloat(document.getElementById('cashReceived').value) || 0;
+                y += 6;
+                doc.setFontSize(8.5); doc.setFont("helvetica", "normal");
+                doc.text(`RECIBIDO:  C$ ${received.toFixed(2)}`, marginLeft, y);
+                y += 6;
+                doc.setFont("helvetica", "normal");
+                doc.text(`CAMBIO:    C$ ${(received - currentTotal).toFixed(2)}`, marginLeft, y);
+            }
+
+            y += 12;
+            doc.setFontSize(8); doc.setFont("helvetica", "italic");
+            doc.text("¡Gracias por su preferencia!", centerX, y, {align:"center"});
+
+            doc.autoPrint();
+            const pdfBlob = doc.output('bloburl');
+            window.open(pdfBlob, '_blank');
+        }
+
+        function generateCotizacionPDF() {
+            const { jsPDF } = window.jspdf;
+            const rows = document.querySelectorAll('#itemsList tr');
+            if (rows.length === 0) return showModal("Atención", "No hay productos.", "alert-circle", "text-amber-500");
+            const doc = new jsPDF('p', 'mm', 'a4');
+            const now = new Date();
+            const cliente = (document.getElementById('clientName').value || 'CLIENTE GENERAL').toUpperCase();
+            const telefono = document.getElementById('clientPhone').value || 'S/T';
+            const direccion = document.getElementById('clientAddress').value.trim() || 'S/D';
+            const vendedor = document.getElementById('vendedorName').value || 'S/V';
+            const observaciones = document.getElementById('saleObservations').value || 'SIN OBSERVACIONES';
+            
+            doc.setFontSize(16); doc.setFont("helvetica", "bold");
+            doc.text("DESECHABLES Y MÁS", 105, 15, {align: "center"});
+            doc.setFontSize(9); doc.setFont("helvetica", "normal");
+            doc.text("Zona 4 Farmacia Samaria 40 vrs al oeste, Ciudad Sandino", 105, 20, {align: "center"});
+            doc.text("+505 7511-1970", 105, 24, {align: "center"});
+            doc.setFontSize(12); doc.setFont("helvetica", "bold");
+            doc.text("COTIZACION DE VENTA", 105, 32, {align: "center"});
+            doc.setFontSize(10);
+            doc.text(`COTI-${now.getTime().toString().slice(-6)}`, 105, 37, {align: "center"});
+            doc.setFontSize(9);
+            doc.text("VENDEDOR:", 20, 50); doc.setFont("helvetica", "normal"); doc.text(vendedor, 45, 50);
+            doc.setFont("helvetica", "bold"); doc.text("FECHA COTIZACION:", 130, 50); doc.setFont("helvetica", "normal"); doc.text(now.toLocaleDateString(), 170, 50);
+            doc.setFont("helvetica", "bold"); doc.text("NOMBRE CLIENTE:", 20, 56); doc.setFont("helvetica", "normal"); doc.text(cliente, 50, 56);
+            doc.setFont("helvetica", "bold"); doc.text("TELEFONO:", 130, 56); doc.setFont("helvetica", "normal"); doc.text(telefono, 150, 56);
+            doc.setFont("helvetica", "bold"); doc.text("DIRECCION:", 20, 62); doc.setFont("helvetica", "normal"); doc.text(direccion, 45, 62);
+            doc.setFont("helvetica", "bold"); doc.text("MONEDA:", 130, 62); doc.setFont("helvetica", "normal"); doc.text("Córdobas", 150, 62);
+            
+            const tableData = [];
+            rows.forEach(item => {
+                const index = item.querySelector('.productIndex').value;
+                const nombre = CATALOGO[index].nombre;
+                const qty = item.querySelector('.qty').value;
+                const precio = item.querySelector('.manualPrice').value;
+                const sub = item.querySelector('.subtotal').innerText.replace('C$ ', '');
+                tableData.push([qty, nombre, parseFloat(precio).toFixed(2), parseFloat(sub).toFixed(2)]);
+            });
+
+            doc.autoTable({
+                startY: 70,
+                head: [['Cant.', 'Producto', 'Precio U.', 'Subtotal']],
+                body: tableData,
+                theme: 'grid',
+                headStyles: { fillColor: [200, 200, 200], textColor: [0, 0, 0], fontStyle: 'bold' },
+                styles: { fontSize: 8, cellPadding: 2 },
+                columnStyles: { 0: { halign: 'center', cellWidth: 20 }, 2: { halign: 'right', cellWidth: 35 }, 3: { halign: 'right', cellWidth: 35 } }
+            });
+
+            const finalY = doc.lastAutoTable.finalY + 10;
+            doc.setFontSize(9); doc.setFont("helvetica", "bold");
+            doc.text("observaciones", 20, finalY);
+            doc.rect(45, finalY - 4, 80, 15);
+            doc.setFont("helvetica", "normal");
+            doc.text(doc.splitTextToSize(observaciones, 75), 47, finalY + 1);
+            
+            const totalX = 140;
+            doc.rect(totalX, finalY - 4, 50, 20);
+            doc.line(totalX, finalY + 1, totalX + 50, finalY + 1);
+            doc.line(totalX, finalY + 6, totalX + 50, finalY + 6);
+            doc.line(totalX + 25, finalY - 4, totalX + 25, finalY + 16);
+            
+            doc.setFont("helvetica", "bold");
+            doc.text("SUBTOTAL", totalX + 2, finalY);
+            doc.text("IVA 15%", totalX + 2, finalY + 5);
+            doc.text("TOTAL", totalX + 2, finalY + 10);
+            
+            doc.setFont("helvetica", "normal");
+            doc.text(currentTotal.toFixed(2), totalX + 48, finalY, {align: 'right'});
+            doc.text("0.00", totalX + 48, finalY + 5, {align: 'right'});
+            doc.setFont("helvetica", "bold");
+            doc.text(currentTotal.toFixed(2), totalX + 48, finalY + 10, {align: 'right'});
+            
+            doc.save(`Cotizacion_${cliente}.pdf`);
+        }
+
+        function showModal(title, msg, icon, color) {
+            const modal = document.getElementById('modal');
+            document.getElementById('modalTitle').innerText = title;
+            document.getElementById('modalMsg').innerText = msg;
+            document.getElementById('modalIcon').innerHTML = `<i data-lucide="${icon}" class="w-10 h-10 ${color}"></i>`;
+            modal.classList.remove('hidden'); modal.classList.add('flex');
+            lucide.createIcons();
+        }
+        function closeModal() { document.getElementById('modal').classList.add('hidden'); }
+    </script>
+</body>
+</html>
